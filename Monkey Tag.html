@@ -1,0 +1,167 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Monkey Tag</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;color:#fff;font:14px system-ui,sans-serif}
+canvas{display:block}
+#hud{position:fixed;top:10px;left:12px;pointer-events:none;text-shadow:0 1px 3px #000;line-height:1.5}
+#hud b{font-size:20px}
+#msg{position:fixed;top:28%;width:100%;text-align:center;font-size:36px;font-weight:800;pointer-events:none;text-shadow:0 2px 8px #000}
+.cross{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff9;pointer-events:none}
+#menu,#admin{position:fixed;background:rgba(10,14,30,.93);border:1px solid #3a4a7a;border-radius:12px;padding:16px}
+#menu{top:50%;left:50%;transform:translate(-50%,-50%);width:min(460px,90vw);text-align:center}
+#menu h1{margin:0 0 6px}
+#menu p{margin:6px 0;color:#b8c4e8;font-size:13px}
+#res{font-weight:700;color:#ffd166;min-height:18px}
+#admin{top:10px;right:10px;width:230px;max-height:92vh;overflow:auto;display:none;font-size:12px}
+#pause{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.45);font-size:24px;font-weight:700;cursor:pointer}
+button,select{background:#2b3a6b;color:#fff;border:0;border-radius:6px;padding:7px 10px;margin:2px;cursor:pointer;font:inherit}
+button:hover{background:#4258a0}
+label{display:block;margin-top:6px}
+input[type=range]{width:100%}
+</style></head><body>
+<div id="hud"></div><div id="msg"></div><div class="cross"></div>
+<div id="pause">Click to resume</div>
+<div id="menu"><h1>🦍 Monkey Tag</h1><div id="res"></div>
+<p>Pick a game mode:</p>
+<button data-m="infection">🧟 Infection</button><button data-m="tag">🏷️ Classic Tag</button><button data-m="freeze">🧊 Freeze Tag</button>
+<p>AI difficulty <select id="diff"><option value=".3">Easy</option><option value=".55">Medium</option><option value=".8" selected>Hard</option><option value="1">Insane</option></select></p>
+<p><b>Hands:</b> hold <b>left click</b> / <b>right click</b> (or Q / E) to reach out a hand. Hold <b>W</b> with a hand out to paddle-crawl, or swing the mouse while a hand touches a surface to push and fling yourself. <b>Space</b> jumps. <b>`</b> opens the admin panel.</p>
+<p>Infection: don’t get caught. Classic Tag: spend the least time as “it”. Freeze Tag: touch frozen friends to free them.</p></div>
+<div id="admin"><b>⚙ ADMIN PANEL</b> <small>( ` to close )</small>
+<label>Mode <select id="md"><option value="infection">Infection</option><option value="tag">Classic Tag</option><option value="freeze">Freeze Tag</option></select></label>
+<label>AI skill <select id="sk"><option value=".3">Easy</option><option value=".55">Medium</option><option value=".8" selected>Hard</option><option value="1">Insane</option></select></label>
+<label>Gravity<input type="range" id="gr" min="2" max="30" value="14"></label>
+<label>Hand power<input type="range" id="gn" min=".5" max="3" step=".1" value="1.35"></label>
+<label>Jump power<input type="range" id="jp" min=".5" max="3" step=".1" value="1"></label>
+<label>Hand size<input type="range" id="hs" min=".08" max=".5" step=".02" value=".14"></label>
+<label>Bot speed<input type="range" id="bs" min=".4" max="2" step=".1" value="1"></label>
+<label>Time scale<input type="range" id="ts" min=".2" max="1.5" step=".1" value="1"></label>
+<div>
+<button data-a="fly">Fly</button><button data-a="god">God mode</button><button data-a="rainbow">Rainbow</button><button data-a="freezeAI">Freeze AI</button>
+<button data-a="add">+ Bot</button><button data-a="del">− Bot</button><button data-a="meTag">Me tagger</button><button data-a="meRun">Me runner</button>
+<button data-a="tagAll">Tag all bots</button><button data-a="unfreeze">Unfreeze all</button><button data-a="tp">Random TP</button><button data-a="plus">+30s</button>
+<button data-a="restart">Restart</button><button data-a="endNow">End round</button></div>
+<p style="color:#9fb0e0">Fly: WASD + Space / Shift (Ctrl = fast)</p></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,$=i=>document.getElementById(i),V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z),rnd=(a,b)=>a+Math.random()*(b-a),H0=30;
+const g={grav:14,gain:1.35,jump:1,hand:.14,botSpd:1,ts:1,skill:.8,n:9,fly:false,god:false,rainbow:false,freezeAI:false};
+const scene=new T.Scene();scene.background=new T.Color(0x7ec8ff);scene.fog=new T.Fog(0x7ec8ff,35,95);
+const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.05,200);cam.rotation.order='YXZ';
+const rd=new T.WebGLRenderer({antialias:true});rd.setSize(innerWidth,innerHeight);document.body.prepend(rd.domElement);
+scene.add(new T.HemisphereLight(0xffffff,0x557755,1.05));const sun=new T.DirectionalLight(0xffffff,.5);sun.position.set(20,40,10);scene.add(sun);
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();rd.setSize(innerWidth,innerHeight)});
+/* ---- level ---- */
+const boxes=[];
+function addBox(cx,by,cz,w,h,d,c){boxes.push({min:V(cx-w/2,by,cz-d/2),max:V(cx+w/2,by+h,cz+d/2)});const m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color:c}));m.position.set(cx,by+h/2,cz);scene.add(m)}
+addBox(0,-1,0,140,1,140,0x4a8f4a);
+[[0,-H0-.5,2*H0+2,1],[0,H0+.5,2*H0+2,1],[-H0-.5,0,1,2*H0+2],[H0+.5,0,1,2*H0+2]].forEach(w=>addBox(w[0]?w[0]:0,0,w[0]?0:w[1],w[2],6,w[3],0x8a6d4b));
+let seed=11;const sr=()=>(seed=seed*16807%2147483647)/2147483647,pal=[0xc97b4a,0x9a6b3f,0x7a7f8a,0x5d6b8a,0xb5a642,0x8a4f7d];
+for(let i=0;i<36;i++){const w=1.5+sr()*3.5,d=1.5+sr()*3.5,h=i%3==0?1+sr()*.7:.9+sr()*5;let x=(sr()*2-1)*26,z=(sr()*2-1)*26;if(Math.hypot(x,z)<5)x+=9;addBox(x,0,z,w,h,d,pal[i%6])}
+function resolve(p,r,v){let hit=false,gr=false;for(const b of boxes){const cx=Math.max(b.min.x,Math.min(p.x,b.max.x)),cy=Math.max(b.min.y,Math.min(p.y,b.max.y)),cz=Math.max(b.min.z,Math.min(p.z,b.max.z)),dx=p.x-cx,dy=p.y-cy,dz=p.z-cz,q=dx*dx+dy*dy+dz*dz;if(q>=r*r)continue;let nx=0,ny=1,nz=0,pen;if(q>1e-8){const d=Math.sqrt(q);nx=dx/d;ny=dy/d;nz=dz/d;pen=r-d}else pen=b.max.y-p.y+r;p.x+=nx*pen;p.y+=ny*pen;p.z+=nz*pen;if(v){const vn=v.x*nx+v.y*ny+v.z*nz;if(vn<0){v.x-=vn*nx;v.y-=vn*ny;v.z-=vn*nz}}hit=true;if(ny>.6)gr=true}return{hit,gr}}
+function touching(p,r){for(const b of boxes){const dx=p.x-Math.max(b.min.x,Math.min(p.x,b.max.x)),dy=p.y-Math.max(b.min.y,Math.min(p.y,b.max.y)),dz=p.z-Math.max(b.min.z,Math.min(p.z,b.max.z));if(dx*dx+dy*dy+dz*dz<r*r)return true}return false}
+/* ---- rigs ---- */
+const gBody=new T.SphereGeometry(.45,14,10),gHead=new T.SphereGeometry(.24,12,8),gHand=new T.SphereGeometry(1,10,8),gArm=new T.CylinderGeometry(.07,.07,1,6);
+function mkRig(){const mat=new T.MeshLambertMaterial(),m=G=>{const o=new T.Mesh(G,mat);scene.add(o);return o};return{mat,body:m(gBody),head:m(gHead),hands:[m(gHand),m(gHand)],arms:[m(gArm),m(gArm)]}}
+function limb(m,a,b){const d=V().subVectors(b,a),l=d.length()||.01;m.position.copy(a).addScaledVector(d,.5);m.scale.set(1,l,1);m.quaternion.setFromUnitVectors(V(0,1,0),d.normalize())}
+function killRig(r){[r.body,r.head,...r.hands,...r.arms].forEach(o=>scene.remove(o))}
+function paint(e){const m=e.rig.mat;if(e.role===1){m.color.set(0xff2a2a);m.emissive.set(0x550000)}else if(e.role===2){m.color.set(0xaee6ff);m.emissive.set(0x225577)}else{m.color.setHex(e.base);m.emissive.set(0)}}
+/* ---- state ---- */
+const MD={infection:{t:120,n:'Infection',k:1},tag:{t:90,n:'Classic Tag',k:1},freeze:{t:100,n:'Freeze Tag',k:2}};
+let ents=[],player=null,state='menu',mode='infection',timer=0,yaw=0,pitch=0,ph=0,lock=false,tt=0,mt=0;
+const keys={},btn=[false,false],Hd=[V(),V()],pH=[V(),V()],handW=[V(),V()];let jumpReq=false;
+function show(t,ms=1600){$('msg').textContent=t;clearTimeout(mt);mt=setTimeout(()=>$('msg').textContent='',ms)}
+function mkEnt(isP){const e={pos:V(),vel:V(),role:0,immune:0,cool:0,jt:0,rig:mkRig(),ph:Math.random()*6,hd:V(0,0,-1),isP,skill:g.skill,itTime:0,think:0,dir:V(),base:new T.Color().setHSL(Math.random(),.6,.55).getHex(),ground:false,wp:null,tgt:null};if(isP){e.rig.body.visible=e.rig.head.visible=false;e.base=0x7fd1ff}return e}
+function addBot(){const b=mkEnt(false),a=rnd(0,6.28),r=rnd(7,18);b.pos.set(Math.cos(a)*r,.6,Math.sin(a)*r);ents.push(b);return b}
+function start(m){mode=m;ents.forEach(e=>killRig(e.rig));ents=[];player=mkEnt(true);player.pos.set(0,.5,0);ents.push(player);for(let i=0;i<g.n;i++)addBot();
+ const bots=ents.slice(1);for(let i=0;i<MD[m].k;i++){const b=bots.splice(Math.floor(Math.random()*bots.length),1)[0],a=rnd(0,6.28);b.role=1;b.pos.set(Math.cos(a)*24,1,Math.sin(a)*24)}
+ yaw=pitch=0;Hd.forEach((h,i)=>{h.set(0,-.4,-.6);pH[i].copy(h)});state='ready';timer=4;$('menu').style.display='none';$('md').value=m;show(MD[m].n+' - taggers released in 4s',2500)}
+function end(w){state='end';document.exitPointerLock();let t;
+ if(mode==='tag'){const s=[...ents].sort((a,b)=>a.itTime-b.itTime);t='You finished #'+(s.indexOf(player)+1)+' of '+s.length+' ('+player.itTime.toFixed(1)+'s as tagger)'}
+ else t=w==='tag'?(mode==='freeze'?'Everyone is frozen. Taggers win!':'Everyone is infected. Infection wins!'):(player.role===0?'You survived. Runners win!':'Time is up. Runners hold out.');
+ $('res').textContent=t;$('menu').style.display='block';$('pause').style.display='none'}
+function chk(){if(state==='play'&&mode!=='tag'&&!ents.some(e=>e.role===0))end('tag')}
+/* ---- AI ---- */
+function blocked(p,d,len){const fy=p.y-.45;for(let k=1;k<=len/.8;k++){const x=p.x+d.x*k*.8,z=p.z+d.z*k*.8;if(Math.abs(x)>H0-.6||Math.abs(z)>H0-.6)return true;for(const b of boxes){if(b.max.y<=fy+1.9||b.min.y>fy+2.5)continue;if(x>b.min.x-.5&&x<b.max.x+.5&&z>b.min.z-.5&&z<b.max.z+.5)return true}}return false}
+function hop(p,d){const fy=p.y-.45,x=p.x+d.x*.95,z=p.z+d.z*.95;for(const b of boxes)if(b.max.y>fy+.15&&b.max.y<fy+1.85&&p.y<b.max.y+.3&&x>b.min.x-.4&&x<b.max.x+.4&&z>b.min.z-.4&&z<b.max.z+.4)return true;return false}
+function cover(a,q){for(let i=1;i<9;i++){const x=a.x+(q.x-a.x)*i/9,z=a.z+(q.z-a.z)*i/9;for(const b of boxes)if(b.max.y>1.5&&b.min.y<1&&x>b.min.x&&x<b.max.x&&z>b.min.z&&z<b.max.z)return true}return false}
+function free(p,d){if(!blocked(p,d,2.4))return d;for(const k of[.5,-.5,1,-1,1.6,-1.6,2.4]){const c=Math.cos(k),s=Math.sin(k),q=V(d.x*c-d.z*s,0,d.x*s+d.z*c);if(!blocked(p,q,2.4))return q}return d}
+function decide(e){const P=e.pos,sk=e.skill,d=V();
+ if(e.role===1){let best=null,bs=1e9;const ts=ents.filter(x=>x.role===1);
+  for(const r of ents){if(r.role!==0)continue;let s=P.distanceTo(r.pos)+(r.immune>0?12:0);if(sk>.5)for(const t of ts)if(t!==e&&t.tgt===r)s+=7;if(s<bs){bs=s;best=r}}
+  e.tgt=best;if(best)d.copy(best.pos).addScaledVector(best.vel,Math.min(P.distanceTo(best.pos)/7,1.3)*sk).sub(P)}
+ else{const near=ents.filter(t=>t.role===1&&t.pos.distanceTo(P)<26).sort((a,b)=>a.pos.distanceTo(P)-b.pos.distanceTo(P));
+  const fr=mode==='freeze'?ents.filter(x=>x.role===2).sort((a,b)=>a.pos.distanceTo(P)-b.pos.distanceTo(P))[0]:null;
+  if(fr&&(!near.length||near[0].pos.distanceTo(P)>8||(sk>.8&&near[0].pos.distanceTo(fr.pos)>6)))d.copy(fr.pos).sub(P);
+  else if(near.length){let bs=-1e9;for(let i=0;i<16;i++){const a=i/16*6.283,c=V(Math.cos(a),0,Math.sin(a));if(blocked(P,c,4))continue;const q=V().copy(P).addScaledVector(c,6);let s=0;
+    for(const t of near){const tp=V().copy(t.pos).addScaledVector(t.vel,.6*sk);s+=Math.min(q.distanceTo(tp),25)*(near[0]===t?2:.7)}
+    s-=Math.max(0,7-Math.min(H0-Math.abs(q.x),H0-Math.abs(q.z)))*5;if(sk>.5&&cover(near[0].pos,q))s+=9;s+=(e.vel.x*c.x+e.vel.z*c.z)*.4;if(s>bs){bs=s;d.copy(c)}}
+    if(bs<-1e8)d.set(rnd(-1,1),0,rnd(-1,1))}
+  else{if(!e.wp||P.distanceTo(e.wp)<2)e.wp=V(rnd(-26,26),0,rnd(-26,26));d.copy(e.wp).sub(P)}}
+ d.y=0;if(d.lengthSq()<1e-4){e.dir.set(0,0,0);return}d.normalize();e.dir.copy(free(P,d))}
+function botStep(e,dt){const P=e.pos,sk=e.skill;
+ if(state==='play'&&!g.freezeAI&&e.role!==2){e.think-=dt;if(e.think<=0){e.think=.1+(1-sk)*.35;decide(e)}
+  const mx=(e.role?5.2+sk*2.6:5.4+sk*2)*g.botSpd*(mode==='infection'&&e.role?1.06:1),k=Math.min(1,9*dt);
+  e.vel.x+=(e.dir.x*mx-e.vel.x)*k;e.vel.z+=(e.dir.z*mx-e.vel.z)*k;if(e.ground&&hop(P,e.dir))e.vel.y=7.5}
+ else{const f=Math.exp(-8*dt);e.vel.x*=f;e.vel.z*=f}
+ e.vel.y-=g.grav*dt;P.addScaledVector(e.vel,dt);P.x=Math.max(-H0+.5,Math.min(H0-.5,P.x));P.z=Math.max(-H0+.5,Math.min(H0-.5,P.z));
+ e.ground=resolve(P,.45,e.vel).gr;if(P.y<-5)P.set(0,3,0)}
+function drawBot(e,dt){const r=e.rig,P=e.pos,sp=Math.hypot(e.vel.x,e.vel.z);if(sp>.5)e.hd.set(e.vel.x/sp,0,e.vel.z/sp);e.ph+=sp*dt*1.4;
+ const f=e.hd,rt=V(-f.z,0,f.x),mv=Math.min(sp/6,1);r.body.position.copy(P);r.body.scale.set(1,1.1,1);r.head.position.set(P.x+f.x*.22,P.y+.55,P.z+f.z*.22);
+ for(let s=0;s<2;s++){const sd=s?1:-1,a=e.ph+s*Math.PI,sh=V(P.x+rt.x*sd*.45,P.y+.2,P.z+rt.z*sd*.45),fw=.25+Math.sin(a)*.55*mv,h=V(sh.x+rt.x*sd*.1+f.x*fw,P.y-.33+Math.max(0,Math.cos(a))*.3*mv,sh.z+rt.z*sd*.1+f.z*fw);
+  r.hands[s].position.copy(h);r.hands[s].scale.setScalar(.14);limb(r.arms[s],sh,h)}}
+/* ---- player ---- */
+function stepPlayer(dt){const p=player,cy=Math.cos(yaw),sy=Math.sin(yaw),fw=V(-sy,0,-cy),rt=V(cy,0,-sy),eye=V(0,.5,0),cp=V().copy(p.pos).add(eye);let contact=false;const push=V(),dk=keys.KeyW?1:keys.KeyS?-1:0;ph+=dt*14*dk;
+ for(let s=0;s<2;s++){const sd=s?1:-1,held=btn[s]||keys[s?'KeyE':'KeyQ'];let tg;
+  if(held&&dk){const an=ph+(s?Math.PI:0),a=.7+.6*Math.cos(an),lf=Math.max(0,-Math.sin(an))*.6;tg=V().copy(rt).multiplyScalar(sd*.3).addScaledVector(fw,a);tg.y=-(1-lf)}
+  else if(held){const q=pitch-.7,cq=Math.cos(q);tg=V(-sy*cq,Math.sin(q),-cy*cq).multiplyScalar(1.35).addScaledVector(rt,sd*.28)}
+  else{tg=V().copy(rt).multiplyScalar(sd*.3).addScaledVector(fw,.6);tg.y=-.4}
+  Hd[s].lerp(tg,1-Math.exp(-22*dt));const hw=V().copy(cp).add(Hd[s]),d=V().subVectors(Hd[s],pH[s]);pH[s].copy(Hd[s]);
+  if(!g.fly&&p.role!==2&&touching(hw,g.hand)){contact=true;push.sub(d)}}
+ if(jumpReq&&(contact||p.ground)){p.vel.y=7.2*g.jump;p.jt=.2}jumpReq=false;if(p.jt>0){p.jt-=dt;contact=false}
+ if(p.role===2)p.vel.set(0,0,0);
+ else if(g.fly){const lk=V(-sy*Math.cos(pitch),Math.sin(pitch),-cy*Math.cos(pitch)),mv=V();if(keys.KeyW)mv.add(lk);if(keys.KeyS)mv.sub(lk);if(keys.KeyD)mv.add(rt);if(keys.KeyA)mv.sub(rt);if(keys.Space)mv.y+=1;if(keys.ShiftLeft)mv.y-=1;p.pos.addScaledVector(mv.normalize(),(keys.ControlLeft?30:14)*dt);p.vel.set(0,0,0)}
+ else if(contact){p.pos.addScaledVector(push,g.gain);const v=push.multiplyScalar(g.gain/dt);if(v.length()>13)v.setLength(13);p.vel.lerp(v,.6)}
+ else{p.vel.y-=g.grav*dt;p.pos.addScaledVector(p.vel,dt);if(p.ground){const f=Math.exp(-5*dt);p.vel.x*=f;p.vel.z*=f}}
+ p.pos.x=Math.max(-H0+.5,Math.min(H0-.5,p.pos.x));p.pos.z=Math.max(-H0+.5,Math.min(H0-.5,p.pos.z));p.ground=resolve(p.pos,.45,p.vel).gr;if(p.pos.y<-5)p.pos.set(0,3,0);
+ cp.copy(p.pos).add(eye);cam.position.copy(cp);cam.rotation.set(pitch,yaw,0);
+ for(let s=0;s<2;s++){const sd=s?1:-1;handW[s].copy(cp).add(Hd[s]);resolve(handW[s],g.hand);const r=p.rig;r.hands[s].position.copy(handW[s]);r.hands[s].scale.setScalar(g.hand);limb(r.arms[s],V().copy(cp).addScaledVector(rt,sd*.25).add(V(0,-.35,0)),handW[s])}}
+/* ---- rules ---- */
+function near(a,b){if(a.pos.distanceTo(b.pos)<1.05)return true;for(const e of[a,b])if(e.isP){const o=e===a?b:a;for(const h of handW)if(h.distanceTo(o.pos)<.65)return true}return false}
+function tagEv(t,r){if(mode==='tag'){t.role=0;r.role=1;t.immune=2.5;r.cool=1.2}else if(mode==='freeze')r.role=2;else{r.role=1;r.cool=.5}
+ if(r.isP)show(mode==='freeze'?'FROZEN!':mode==='tag'?'YOU ARE IT!':'INFECTED!');chk()}
+function rules(dt){for(const t of ents){if(t.role===1){if(mode==='tag')t.itTime+=dt;if(t.cool>0)continue;
+  for(const r of ents){if(r===t)continue;if(r.role===0&&r.immune<=0&&!(r.isP&&g.god)&&near(t,r)){tagEv(t,r);if(t.role!==1)break}}}
+  else if(t.role===0&&mode==='freeze')for(const f of ents)if(f.role===2&&near(t,f)){f.role=0;f.immune=2.5;if(f.isP)show('Unfrozen!',900)}}}
+/* ---- loop ---- */
+let last=performance.now(),hT=0;
+function loop(now){requestAnimationFrame(loop);const raw=Math.min((now-last)/1000,.05);last=now;const dt=raw*g.ts;tt+=raw;
+ if(state==='menu'||state==='end'){const a=tt*.15;cam.position.set(Math.cos(a)*38,14,Math.sin(a)*38);cam.rotation.set(0,0,0);cam.lookAt(0,2,0)}
+ else{timer-=dt;if(state==='ready'&&timer<=0){state='play';timer=MD[mode].t;show('GO!',900)}
+  stepPlayer(dt);for(const e of ents){if(!e.isP)botStep(e,dt);e.immune=Math.max(0,e.immune-dt);e.cool=Math.max(0,e.cool-dt)}
+  if(state==='play'){if(g.god)player.immune=1;rules(dt);if(timer<=0)end('time')}}
+ for(const e of ents){if(g.rainbow&&e.isP&&e.role===0)e.base=new T.Color().setHSL((tt*.5)%1,.8,.55).getHex();paint(e);if(!e.isP)drawBot(e,dt)}
+ if(player&&tt-hT>.1){hT=tt;$('hud').innerHTML='<b>'+MD[mode].n+'</b> · '+(state==='ready'?'Get ready':Math.max(0,timer|0)+'s')+'<br>You: '+['RUNNER','TAGGER','FROZEN'][player.role]+' · Runners left: '+ents.filter(e=>e.role===0).length+'/'+ents.length+(mode==='tag'?'<br>Time as tagger: '+player.itTime.toFixed(1)+'s':'')}
+ rd.render(scene,cam)}
+/* ---- input & UI ---- */
+const cv=rd.domElement,playing=()=>state==='ready'||state==='play';
+function pz(){$('pause').style.display=(!lock&&playing()&&$('admin').style.display!=='block')?'flex':'none'}
+document.addEventListener('pointerlockchange',()=>{lock=document.pointerLockElement===cv;pz()});
+const relock=()=>{if(!lock&&playing())cv.requestPointerLock()};cv.onclick=relock;$('pause').onclick=relock;
+addEventListener('mousemove',e=>{if(lock){yaw-=e.movementX*.0022;pitch=Math.max(-1.45,Math.min(1.45,pitch-e.movementY*.0022))}});
+addEventListener('mousedown',e=>{if(lock)btn[e.button===2?1:0]=true});addEventListener('mouseup',e=>{btn[e.button===2?1:0]=false});
+addEventListener('contextmenu',e=>e.preventDefault());addEventListener('blur',()=>{btn[0]=btn[1]=false});
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space'){jumpReq=true;e.preventDefault()}
+ if(e.code==='Backquote'){const a=$('admin');if(a.style.display==='block'){a.style.display='none';relock()}else{a.style.display='block';document.exitPointerLock()}pz()}});
+addEventListener('keyup',e=>keys[e.code]=false);
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{start(b.dataset.m);cv.requestPointerLock()});
+function setSkill(v){g.skill=+v;ents.forEach(e=>e.skill=g.skill);$('diff').value=$('sk').value=v}
+$('diff').onchange=e=>setSkill(e.target.value);$('sk').onchange=e=>setSkill(e.target.value);$('md').onchange=e=>start(e.target.value);
+Object.entries({gr:'grav',gn:'gain',jp:'jump',hs:'hand',bs:'botSpd',ts:'ts'}).forEach(([id,k])=>$(id).oninput=e=>g[k]=+e.target.value);
+const act={fly(){g.fly=!g.fly},god(){g.god=!g.god},rainbow(){g.rainbow=!g.rainbow},freezeAI(){g.freezeAI=!g.freezeAI},
+ add(){addBot()},del(){const b=ents.filter(e=>!e.isP).pop();if(b){killRig(b.rig);ents.splice(ents.indexOf(b),1)}},
+ meTag(){player.role=1},meRun(){player.role=0;player.immune=2},tagAll(){ents.forEach(e=>{if(!e.isP)e.role=1});chk()},
+ unfreeze(){ents.forEach(e=>{if(e.role===2)e.role=0})},tp(){player.pos.set(rnd(-24,24),8,rnd(-24,24));player.vel.set(0,0,0)},
+ plus(){timer+=30},restart(){start(mode)},endNow(){timer=.01}};
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const a=b.dataset.a;if(!player)return;act[a]();if(a in g)show(a+': '+(g[a]?'ON':'OFF'),900)});
+requestAnimationFrame(loop);
+</script></body></html>
